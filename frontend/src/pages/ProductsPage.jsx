@@ -8,11 +8,21 @@ import Loader from '../components/common/Loader';
 import Alert from '../components/common/Alert';
 import WhatsAppOrderModal from '../components/WhatsAppOrderModal';
 import { useShoppingLists } from '../hooks/useShoppingLists';
+import { useSeo } from '../hooks/useSeo';
 
 const PER_PAGE = 9;
 
 function ProductsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
+  // Filtered/searched/paginated views are duplicates of /products; keep them
+  // out of the index and point them at the canonical listing.
+  const isFilteredView = Array.from(searchParams.keys()).length > 0;
+  useSeo({
+    title: 'Hardware Products | Soosai Hardwares',
+    description: 'Browse building materials, tools and hardware at Soosai Hardwares, Tirunelveli. Order via WhatsApp.',
+    path: '/products',
+    noindex: isFilteredView,
+  });
   const [categories, setCategories] = useState([]);
   const [products, setProducts] = useState([]);
   const [totalPages, setTotalPages] = useState(1);

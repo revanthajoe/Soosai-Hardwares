@@ -1,6 +1,8 @@
 import { Link } from 'react-router-dom';
+import { useSeo } from '../hooks/useSeo';
 
 function NotFoundPage() {
+  useSeo({ title: 'Page not found | Soosai Hardwares', noindex: true });
   return (
     <div className="container page-gap">
       <section className="panel">

@@ -5,6 +5,17 @@ import { toMediaUrl } from '../services/media';
 
 const IMAGE_AUTOPLAY_MS = 15000;
 
+// Only render a link when it parses as plain http(s); javascript:/data: URLs
+// stored by older data must never become a clickable href.
+const safeHttpUrl = (value) => {
+  try {
+    const url = new URL(String(value).trim());
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : null;
+  } catch {
+    return null;
+  }
+};
+
 function AdMedia({ ad, onVideoEnded }) {
   if (ad.mediaType === 'video') {
     return (
@@ -90,8 +101,8 @@ function AdsSection() {
       onMouseLeave={() => setPaused(false)}
     >
       <div className="promo-carousel">
-        {activeAd.linkUrl ? (
-          <a href={activeAd.linkUrl} target="_blank" rel="noopener noreferrer">
+        {safeHttpUrl(activeAd.linkUrl) ? (
+          <a href={safeHttpUrl(activeAd.linkUrl)} target="_blank" rel="noopener noreferrer">
             {media}
           </a>
         ) : (

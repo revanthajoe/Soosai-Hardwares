@@ -29,11 +29,20 @@ const { errorHandler, notFound } = require('./middlewares/errorMiddleware');
 const { helmetConfig, customSecurityHeaders, corsOptions } = require('./middlewares/securityMiddleware');
 const { apiLimiter, authLimiter } = require('./middlewares/rateLimitMiddleware');
 const { sanitizeInputs } = require('./middlewares/sanitizeMiddleware');
-const { csrfProtection, csrfTokenHandler } = require('./middlewares/csrfMiddleware');
 const { logger, morganFormat, morganOptions } = require('./config/logger');
 
 // Swagger
-const { swaggerSetup } = require('./config/swagger');
+const { swaggerSetup, docsEnabled } = require('./config/swagger');
+
+// Fail fast on a missing JWT secret (login would 500 anyway) and warn on a weak
+// one. Weakness is a warning, not a crash, so an existing deploy isn't taken
+// down by a push - rotate JWT_SECRET to 32+ random characters.
+if (!process.env.JWT_SECRET) {
+  logger.error('JWT_SECRET is not set; admin authentication cannot work.');
+  if (process.env.NODE_ENV === 'production') process.exit(1);
+} else if (process.env.JWT_SECRET.length < 32) {
+  logger.warn('JWT_SECRET is shorter than 32 characters; use a long random value.');
+}
 
 // Initialize Express app
 const app = express();
@@ -57,15 +66,16 @@ app.use(morgan(morganFormat, morganOptions));
 // ========== CORS & BODY PARSING ==========
 const cors = require('cors');
 app.use(cors(corsOptions));
-app.use(express.json({ limit: '10mb' }));
-app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+// JSON/form bodies are small; file uploads are multipart and handled by multer
+// with its own per-route size limits, so they are unaffected by this cap.
+app.use(express.json({ limit: '100kb' }));
+app.use(express.urlencoded({ extended: true, limit: '100kb' }));
 app.use(cookieParser());
 app.use(sanitizeInputs);
 
-if (process.env.ENABLE_CSRF === 'true') {
-  app.use(csrfProtection);
-  app.get('/api/csrf-token', csrfTokenHandler);
-}
+// No CSRF middleware: the API authenticates with a Bearer token in the
+// Authorization header (never a cookie), so cross-site requests carry no
+// credentials. The deprecated csurf package was removed for that reason.
 
 // ========== STATIC FILES ==========
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
@@ -74,7 +84,24 @@ app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 swaggerSetup(app);
 
 // ========== HEALTH CHECK ==========
-app.get('/api/health', (req, res) => {
+// Plain GET is DB-free and cheap (uptime pings, keep-warm). ?deep=1 also pings
+// Supabase and answers 503 if the database is unreachable. Both stay outside
+// the rate limiter (mounted below).
+app.get('/api/health', async (req, res) => {
+  if (req.query.deep === '1' || req.query.deep === 'true') {
+    try {
+      const { supabase } = require('./config/db');
+      const { error } = await supabase.from('analytics').select('id').limit(1);
+      if (error) throw error;
+    } catch (err) {
+      logger.warn(`Deep health check failed: ${err.message}`);
+      return res.status(503).json({
+        success: false,
+        message: 'Database unreachable',
+        timestamp: new Date().toISOString(),
+      });
+    }
+  }
   res.status(200).json({
     success: true,
     message: 'API is running',
@@ -139,7 +166,9 @@ const startServer = async () => {
     app.listen(PORT, () => {
       logger.info(`✓ Server running on port ${PORT}`);
       logger.info(`✓ Environment: ${process.env.NODE_ENV}`);
-      logger.info(`✓ API Documentation: http://localhost:${PORT}/api/docs`);
+      if (docsEnabled()) {
+        logger.info(`✓ API Documentation: http://localhost:${PORT}/api/docs`);
+      }
       logger.info(`✓ Health Check: http://localhost:${PORT}/api/health`);
     });
   } catch (error) {

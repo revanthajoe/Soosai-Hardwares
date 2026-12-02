@@ -463,7 +463,8 @@ const Advertisement = {
     let query = supabase
       .from('advertisements')
       .select('*')
-      .order('display_order', { ascending: true });
+      .order('display_order', { ascending: true })
+      .order('id', { ascending: true });
     if (activeOnly) {
       query = query.eq('is_active', true);
     }

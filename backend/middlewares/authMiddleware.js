@@ -3,8 +3,9 @@ const { User } = require('../models');
 const asyncHandler = require('../utils/asyncHandler');
 
 // Sentinel id used by the env-credential login path in authController, which
-// issues a token without a backing users row. Kept in sync with that file.
-const ENV_ADMIN_ID = 1;
+// issues a token without a backing users row. Non-numeric so it can never
+// collide with a real users.id. Kept in sync with that file.
+const ENV_ADMIN_ID = 'env-admin';
 
 const protect = asyncHandler(async (req, res, next) => {
   const authHeader = req.headers.authorization;
@@ -22,11 +23,12 @@ const protect = asyncHandler(async (req, res, next) => {
   }
 
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    const decoded = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
 
     let user = null;
     try {
-      user = await User.findById(decoded.id);
+      // The env-admin sentinel is not a users row (and not an integer id).
+      user = decoded.id === ENV_ADMIN_ID ? null : await User.findById(decoded.id);
     } catch (dbError) {
       // A failed lookup means we cannot verify the caller, which is not the
       // same as verifying them successfully. Surface it as a 503 rather than

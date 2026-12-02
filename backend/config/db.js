@@ -9,6 +9,32 @@ if (!supabaseUrl || !supabaseKey) {
   process.exit(1);
 }
 
+// The backend is the only authorization gate, so it must connect as
+// service_role (which bypasses RLS). An anon/publishable key here is what
+// previously forced permissive anon write policies onto the database.
+const detectKeyRole = (key) => {
+  if (key.startsWith('sb_secret_')) return 'service_role';
+  if (key.startsWith('sb_publishable_')) return 'anon';
+  try {
+    const payload = JSON.parse(Buffer.from(key.split('.')[1], 'base64url').toString('utf8'));
+    return payload.role || 'unknown';
+  } catch {
+    return 'unknown';
+  }
+};
+
+const keyRole = detectKeyRole(supabaseKey);
+if (keyRole === 'anon') {
+  const message =
+    'SUPABASE_SERVICE_KEY holds an anon/publishable key. Set the service_role (secret) key; ' +
+    'writes only work with permissive anon RLS policies, which expose the database.';
+  if (process.env.REQUIRE_SERVICE_ROLE === 'true') {
+    console.error(`FATAL: ${message}`);
+    process.exit(1);
+  }
+  console.error(`SECURITY WARNING: ${message} (set REQUIRE_SERVICE_ROLE=true to refuse to start.)`);
+}
+
 const supabase = createClient(supabaseUrl, supabaseKey);
 
 // Track connection state

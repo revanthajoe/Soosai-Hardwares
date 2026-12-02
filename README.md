@@ -111,7 +111,8 @@ A complete hardware shop system where:
 
 ### Health
 
-- GET /api/health
+- GET /api/health (DB-free, exempt from rate limiting; used by the keep-warm workflow)
+- GET /api/health?deep=1 (also pings Supabase; 503 if the database is unreachable)
 
 ## Local Setup
 
@@ -176,6 +177,12 @@ Default URLs:
 - Frontend: http://localhost:5173
 - Backend: http://localhost:5000
 
+## Security rotation
+
+Key, secret and password rotation steps (Supabase, Render, RLS migrations, admin reset, 2FA) are in
+[docs/SECURITY-ROTATION.md](docs/SECURITY-ROTATION.md). Run `backend/scripts/probeSupabaseRls.js` to
+confirm a public key cannot write to the database.
+
 ## Admin Credentials
 
 There are no built-in default credentials. Set `ADMIN_USERNAME` and
@@ -214,6 +221,15 @@ Create a Web Service manually:
   - CLIENT_URL=https://your-vercel-domain
   - ADMIN_USERNAME
   - ADMIN_PASSWORD
+  - ENABLE_DOCS (optional): the Swagger UI at `/api/docs` and `/api/docs.json` is
+    hidden when `NODE_ENV=production`; set `ENABLE_DOCS=true` to expose it anyway.
+
+Scaling notes: the API rate limiter and the product, promotion and sitemap caches
+are held in each process's memory. That is correct for the single free Render
+instance. If you ever run several instances, each keeps its own counters/caches
+(effective limits multiply and cache invalidation only reaches the instance that
+handled the write). For shared rate limiting install `ioredis` and
+`rate-limit-redis` in `backend/` and set `REDIS_URL`; caches would need Redis too.
 
 ## Frontend on Vercel (Free)
 

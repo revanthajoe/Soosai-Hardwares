@@ -109,9 +109,15 @@ const options = {
   ],
 };
 
-const specs = swaggerJsdoc(options);
+// Interactive docs expose the full API surface, so they are off in production
+// unless ENABLE_DOCS=true.
+const docsEnabled = () =>
+  process.env.NODE_ENV !== 'production' || process.env.ENABLE_DOCS === 'true';
+
+const specs = docsEnabled() ? swaggerJsdoc(options) : null;
 
 const swaggerSetup = (app) => {
+  if (!docsEnabled()) return;
   app.use('/api/docs', swaggerUi.serve, swaggerUi.setup(specs, {
     swaggerOptions: {
       persistAuthorization: true,
@@ -127,4 +133,4 @@ const swaggerSetup = (app) => {
   });
 };
 
-module.exports = { swaggerSetup, specs };
+module.exports = { swaggerSetup, specs, docsEnabled };

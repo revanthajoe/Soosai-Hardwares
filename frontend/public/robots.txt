@@ -1,4 +1,5 @@
 User-agent: *
 Allow: /
+Disallow: /admin
 
 Sitemap: https://soosai-hardwares.vercel.app/sitemap.xml

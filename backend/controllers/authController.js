@@ -6,7 +6,17 @@
 const { User } = require('../models');
 const { logger } = require('../config/logger');
 const asyncHandler = require('../utils/asyncHandler');
+const crypto = require('crypto');
 const generateToken = require('../utils/generateToken');
+
+const ENV_ADMIN_ID = 'env-admin'; // keep in sync with authMiddleware
+
+// Constant-time string comparison (hash first so lengths always match).
+const safeEqual = (a, b) => {
+  const ha = crypto.createHash('sha256').update(String(a)).digest();
+  const hb = crypto.createHash('sha256').update(String(b)).digest();
+  return crypto.timingSafeEqual(ha, hb);
+};
 
 /**
  * @swagger
@@ -30,7 +40,7 @@ const generateToken = require('../utils/generateToken');
  *               password:
  *                 type: string
  *                 format: password
- *                 example: admin123
+ *                 example: your-password
  *     responses:
  *       200:
  *         description: Login successful
@@ -59,7 +69,7 @@ const generateToken = require('../utils/generateToken');
 const loginAdmin = asyncHandler(async (req, res) => {
   const { username, password } = req.body;
 
-  logger.debug(`Login attempt for user: ${username}`);
+  logger.debug(`Login attempt for user: ${JSON.stringify(String(username))}`);
 
   // Validate input
   if (!username || !password) {
@@ -77,8 +87,8 @@ const loginAdmin = asyncHandler(async (req, res) => {
   const envUser = process.env.ADMIN_USERNAME;
   const envPass = process.env.ADMIN_PASSWORD;
 
-  if (envUser && envPass && username === envUser && password === envPass) {
-    const token = generateToken({ id: 1, role: 'admin' });
+  if (envUser && envPass && safeEqual(username, envUser) && safeEqual(password, envPass)) {
+    const token = generateToken({ id: ENV_ADMIN_ID, role: 'admin' });
     logger.info(`Successful login via ENV credentials: ${username}`);
     return res.status(200).json({
       success: true,
@@ -86,7 +96,7 @@ const loginAdmin = asyncHandler(async (req, res) => {
       data: {
         token,
         user: {
-          id: 1,
+          id: ENV_ADMIN_ID,
           username,
           role: 'admin',
           createdAt: new Date().toISOString(),
@@ -99,7 +109,7 @@ const loginAdmin = asyncHandler(async (req, res) => {
   const user = await User.findByUsername(username);
 
   if (!user) {
-    logger.warn(`Login failed: user not found - ${username}`);
+    logger.warn(`Login failed: user not found - ${JSON.stringify(String(username))}`);
     return res.status(401).json({
       success: false,
       message: 'Invalid username or password',
@@ -110,7 +120,7 @@ const loginAdmin = asyncHandler(async (req, res) => {
   // Check password
   const isMatch = await User.matchPassword(password, user.password);
   if (!isMatch) {
-    logger.warn(`Login failed: incorrect password - ${username}`);
+    logger.warn(`Login failed: incorrect password - ${JSON.stringify(String(username))}`);
     return res.status(401).json({
       success: false,
       message: 'Invalid username or password',

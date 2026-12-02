@@ -16,6 +16,10 @@ const validateRequest = require('../utils/validateRequest');
 
 const router = express.Router();
 
+// Only plain http(s) URLs: blocks javascript:, data:, vbscript: and friends
+// from ever being stored as an ad link or media source.
+const HTTP_URL = { protocols: ['http', 'https'], require_protocol: true };
+
 router.get('/', getAds);
 
 router.get('/admin', protect, getAdminAds);
@@ -26,8 +30,8 @@ router.post(
   uploadLimiter,
   uploadAdMedia.single('media'),
   body('title').optional().trim(),
-  body('linkUrl').optional().trim(),
-  body('mediaUrl').optional({ checkFalsy: true }).trim().isURL().withMessage('mediaUrl must be a valid URL.'),
+  body('linkUrl').optional({ checkFalsy: true }).trim().isURL(HTTP_URL).withMessage('linkUrl must be a valid http(s) URL.'),
+  body('mediaUrl').optional({ checkFalsy: true }).trim().isURL(HTTP_URL).withMessage('mediaUrl must be a valid http(s) URL.'),
   body('mediaType').optional().isIn(['image', 'gif', 'video']),
   validateRequest,
   uploadAdToCloud,
@@ -41,8 +45,8 @@ router.put(
   uploadLimiter,
   uploadAdMedia.single('media'),
   body('title').optional().trim(),
-  body('linkUrl').optional().trim(),
-  body('mediaUrl').optional({ checkFalsy: true }).trim().isURL().withMessage('mediaUrl must be a valid URL.'),
+  body('linkUrl').optional({ checkFalsy: true }).trim().isURL(HTTP_URL).withMessage('linkUrl must be a valid http(s) URL.'),
+  body('mediaUrl').optional({ checkFalsy: true }).trim().isURL(HTTP_URL).withMessage('mediaUrl must be a valid http(s) URL.'),
   body('mediaType').optional().isIn(['image', 'gif', 'video']),
   validateRequest,
   uploadAdToCloud,

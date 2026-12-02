@@ -3,10 +3,12 @@
  * Generates dynamic XML sitemap from database products and categories
  */
 
-const { Product, Category } = require('../models');
 const { logger } = require('../config/logger');
 
-const SITE_URL = 'https://soosai-hardwares.vercel.app';
+const SITE_URL = (process.env.SITE_URL || process.env.CLIENT_URL || 'https://soosai-hardwares.vercel.app')
+  .replace(/\/$/, '');
+// CLIENT_URL may point at localhost in dev; the sitemap must always use the public host.
+const PUBLIC_SITE_URL = /localhost|127\.0\.0\.1/.test(SITE_URL) ? 'https://soosai-hardwares.vercel.app' : SITE_URL;
 
 // In-memory cache for sitemap XML
 let sitemapCache = {
@@ -47,7 +49,7 @@ function formatDate(dateStr) {
 /**
  * Build a single <url> entry for the sitemap.
  */
-function buildUrlEntry({ loc, lastmod, changefreq, priority }) {
+function buildUrlEntry({ loc, lastmod, changefreq, priority, image }) {
   let entry = '  <url>\n';
   entry += `    <loc>${escapeXml(loc)}</loc>\n`;
   if (lastmod) {
@@ -58,6 +60,9 @@ function buildUrlEntry({ loc, lastmod, changefreq, priority }) {
   }
   if (priority !== undefined && priority !== null) {
     entry += `    <priority>${priority}</priority>\n`;
+  }
+  if (image) {
+    entry += `    <image:image>\n      <image:loc>${escapeXml(image.loc)}</image:loc>\n      <image:title>${escapeXml(image.title)}</image:title>\n    </image:image>\n`;
   }
   entry += '  </url>\n';
   return entry;
@@ -70,72 +75,50 @@ function buildUrlEntry({ loc, lastmod, changefreq, priority }) {
 async function generateSitemapXml() {
   const urls = [];
 
-  // 1. Static pages
-  urls.push(buildUrlEntry({
-    loc: `${SITE_URL}/`,
-    changefreq: 'daily',
-    priority: 1.0,
-  }));
-
-  urls.push(buildUrlEntry({
-    loc: `${SITE_URL}/products`,
-    changefreq: 'daily',
-    priority: 0.8,
-  }));
-
-  // 2. Category pages — filter by category on the /products page
-  // The frontend filters products by category using /products?category=<id>
-  // Since there's no dedicated /category/:slug route, we use the query param approach.
-  // However, for SEO these are not separate indexable pages with unique content.
-  // Categories are used as filters on the products page.
-  // We'll include them as filtered URLs: /products?category=<id>
-  try {
-    const categories = await Category.findAll('name', 'asc');
-    if (categories && categories.length > 0) {
-      for (const cat of categories) {
-        urls.push(buildUrlEntry({
-          loc: `${SITE_URL}/products?category=${cat.id}`,
-          changefreq: 'weekly',
-          priority: 0.7,
-        }));
-      }
-    }
-  } catch (err) {
-    logger.error(`Sitemap: Failed to fetch categories: ${err.message}`);
-    // Continue without categories — don't break the entire sitemap
-  }
-
   // 3. Product pages — only active products
   // Single efficient query: fetch all active products with minimal fields
   try {
     const { supabase } = require('../config/db');
     const { data: products, error } = await supabase
       .from('products')
-      .select('id, slug, updated_at')
+      .select('id, slug, name, image, updated_at')
       .eq('is_active', true)
       .order('created_at', { ascending: false });
 
     if (error) throw error;
 
+    // Static pages take the newest product change as their lastmod: a
+    // lastmod that changes on every generation gets ignored by Google.
+    const newest = (products || [])
+      .map((p) => formatDate(p.updated_at))
+      .filter(Boolean)
+      .sort()
+      .pop() || null;
+    urls.push(buildUrlEntry({ loc: `${PUBLIC_SITE_URL}/`, lastmod: newest, changefreq: 'daily', priority: 1.0 }));
+    urls.push(buildUrlEntry({ loc: `${PUBLIC_SITE_URL}/products`, lastmod: newest, changefreq: 'daily', priority: 0.8 }));
+
     if (products && products.length > 0) {
       for (const product of products) {
         const lastmod = formatDate(product.updated_at);
         urls.push(buildUrlEntry({
-          loc: `${SITE_URL}/products/${product.id}`,
+          loc: `${PUBLIC_SITE_URL}/products/${product.id}`,
           lastmod,
           changefreq: 'weekly',
           priority: 0.6,
+          image: product.image && /^https?:\/\//.test(product.image) ? { loc: product.image, title: product.name } : null,
         }));
       }
     }
   } catch (err) {
     logger.error(`Sitemap: Failed to fetch products: ${err.message}`);
-    // Continue without products — don't break the entire sitemap
+    // Without products the sitemap would shrink to 2 URLs and Google would
+    // read that as pages being removed. Fail so the caller serves stale/503.
+    throw err;
   }
 
   // Build the full XML
   let xml = '<?xml version="1.0" encoding="UTF-8"?>\n';
-  xml += '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n';
+  xml += '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">\n';
   xml += urls.join('');
   xml += '</urlset>\n';
 
@@ -182,24 +165,10 @@ const getSitemap = async (req, res) => {
       return res.status(200).send(sitemapCache.xml);
     }
 
-    // Ultimate fallback: minimal static sitemap
-    const fallbackXml = `<?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url>
-    <loc>${escapeXml(SITE_URL)}/</loc>
-    <changefreq>daily</changefreq>
-    <priority>1.0</priority>
-  </url>
-  <url>
-    <loc>${escapeXml(SITE_URL)}/products</loc>
-    <changefreq>daily</changefreq>
-    <priority>0.8</priority>
-  </url>
-</urlset>
-`;
-    res.set('Content-Type', 'application/xml; charset=utf-8');
-    res.set('Cache-Control', 'public, max-age=60');
-    return res.status(200).send(fallbackXml);
+    // No cached copy to fall back on: answer 503 so crawlers retry later
+    // instead of treating a 2-URL sitemap as the real one.
+    res.set('Retry-After', '300');
+    return res.status(503).send('Sitemap temporarily unavailable');
   }
 };
 

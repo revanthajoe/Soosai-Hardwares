@@ -25,6 +25,23 @@ const mediaTypeFromUrl = (url) => {
   return 'image';
 };
 
+// Defence in depth behind the route validators: only http(s) URLs may be stored.
+const isHttpUrl = (value) => {
+  try {
+    const { protocol } = new URL(String(value).trim());
+    return protocol === 'http:' || protocol === 'https:';
+  } catch {
+    return false;
+  }
+};
+
+const badUrl = (res, field) =>
+  res.status(400).json({
+    success: false,
+    message: `${field} must be a valid http(s) URL.`,
+    statusCode: 400,
+  });
+
 const VALID_MEDIA_TYPES = ['image', 'gif', 'video'];
 
 const resourceTypeForMediaType = (mediaType) => (mediaType === 'video' ? 'video' : 'image');
@@ -105,6 +122,9 @@ const createAd = asyncHandler(async (req, res) => {
   let media_url;
   let media_type;
 
+  if (linkUrl && String(linkUrl).trim() && !isHttpUrl(linkUrl)) return badUrl(res, 'linkUrl');
+  if (mediaUrl && !isHttpUrl(mediaUrl)) return badUrl(res, 'mediaUrl');
+
   if (req.cloudinaryUrl) {
     media_url = req.cloudinaryUrl;
     media_type = mediaTypeFromMimetype(req.file?.mimetype);
@@ -121,7 +141,9 @@ const createAd = asyncHandler(async (req, res) => {
     });
   }
 
-  const maxOrder = await Advertisement.getMaxDisplayOrder();
+  // Treat a missing/NaN max (empty table, null column) as -1 so the first ad is 0.
+  const maxRaw = Number(await Advertisement.getMaxDisplayOrder());
+  const maxOrder = Number.isFinite(maxRaw) ? maxRaw : -1;
 
   const ad = await Advertisement.create({
     title: (title || '').trim(),
@@ -191,6 +213,9 @@ const updateAd = asyncHandler(async (req, res) => {
     });
   }
 
+  if (linkUrl && String(linkUrl).trim() && !isHttpUrl(linkUrl)) return badUrl(res, 'linkUrl');
+  if (mediaUrl && !isHttpUrl(mediaUrl)) return badUrl(res, 'mediaUrl');
+
   const existingAd = await Advertisement.findById(adId);
   if (!existingAd) {
     return res.status(404).json({
@@ -208,6 +233,29 @@ const updateAd = asyncHandler(async (req, res) => {
   const newMediaUrl = req.cloudinaryUrl || (mediaUrl ? mediaUrl.trim() : null);
 
   if (newMediaUrl) {
+    updates.media_url = newMediaUrl;
+    updates.media_type = req.cloudinaryUrl
+      ? mediaTypeFromMimetype(req.file?.mimetype)
+      : (VALID_MEDIA_TYPES.includes(mediaTypeOverride) ? mediaTypeOverride : mediaTypeFromUrl(newMediaUrl));
+  }
+
+  // Write the new media reference first; only after it lands is it safe to
+  // destroy the old asset (otherwise a failed update leaves a dead link).
+  let updatedAd;
+  try {
+    updatedAd = await Advertisement.update(adId, updates);
+  } catch (err) {
+    if (req.cloudinaryPublicId) {
+      try {
+        await deleteFromCloudinary(req.cloudinaryPublicId, resourceTypeForMediaType(updates.media_type));
+      } catch (cleanupErr) {
+        logger.warn(`Failed to discard orphaned ad upload: ${cleanupErr.message}`);
+      }
+    }
+    throw err;
+  }
+
+  if (newMediaUrl) {
     const oldPublicId = getPublicIdFromUrl(existingAd.mediaUrl);
     if (oldPublicId) {
       try {
@@ -217,15 +265,9 @@ const updateAd = asyncHandler(async (req, res) => {
         logger.warn(`Failed to delete old Cloudinary ad media: ${err.message}`);
       }
     }
-    updates.media_url = newMediaUrl;
-    updates.media_type = req.cloudinaryUrl
-      ? mediaTypeFromMimetype(req.file?.mimetype)
-      : (VALID_MEDIA_TYPES.includes(mediaTypeOverride) ? mediaTypeOverride : mediaTypeFromUrl(newMediaUrl));
   }
 
   cache.clear();
-
-  const updatedAd = await Advertisement.update(adId, updates);
 
   logger.info(`Advertisement updated: ${adId}`);
 
@@ -343,7 +385,13 @@ const reorderAd = asyncHandler(async (req, res) => {
     });
   }
 
-  const ads = await Advertisement.findAll({ activeOnly: false });
+  // display_order can contain ties and gaps (legacy rows, deletions), so a
+  // plain swap of the two values would be a no-op for ties. Establish a stable
+  // order (display_order, then id), renumber it 0..n-1, then swap neighbours.
+  const loaded = await Advertisement.findAll({ activeOnly: false });
+  const ads = [...loaded].sort(
+    (a, b) => (a.displayOrder ?? 0) - (b.displayOrder ?? 0) || a.id - b.id
+  );
   const index = ads.findIndex((a) => a.id === adId);
   if (index === -1) {
     return res.status(404).json({
@@ -359,11 +407,17 @@ const reorderAd = asyncHandler(async (req, res) => {
     return res.status(200).json({ success: true, message: 'No change', data: ads });
   }
 
-  const current = ads[index];
-  const neighbor = ads[neighborIndex];
+  const order = ads.map((a) => a.id);
+  [order[index], order[neighborIndex]] = [order[neighborIndex], order[index]];
 
-  await Advertisement.update(current.id, { display_order: neighbor.displayOrder });
-  await Advertisement.update(neighbor.id, { display_order: current.displayOrder });
+  // Persist only rows whose stored display_order differs from the new position.
+  const byId = new Map(ads.map((a) => [a.id, a]));
+  for (let position = 0; position < order.length; position++) {
+    const ad = byId.get(order[position]);
+    if (ad.displayOrder !== position) {
+      await Advertisement.update(ad.id, { display_order: position });
+    }
+  }
 
   cache.clear();
 

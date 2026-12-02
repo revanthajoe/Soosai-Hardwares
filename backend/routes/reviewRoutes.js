@@ -12,7 +12,8 @@ router.get('/shop', getShopReviews);
 router.post(
   '/shop',
   reviewLimiter,
-  body('authorName').trim().notEmpty().withMessage('Name is required'),
+  body('authorName').trim().isLength({ min: 1, max: 60 }).withMessage('Name must be 1-60 characters'),
+  body('comment').optional({ nullable: true }).isString().trim().isLength({ max: 1000 }).withMessage('Comment must be at most 1000 characters'),
   body('rating').isInt({ min: 1, max: 5 }).withMessage('Rating must be between 1 and 5'),
   validateRequest,
   createShopReview
@@ -29,7 +30,8 @@ router.post(
   '/:productId',
   reviewLimiter,
   param('productId').isInt({ min: 1 }).withMessage('Invalid product id'),
-  body('authorName').trim().notEmpty().withMessage('Name is required'),
+  body('authorName').trim().isLength({ min: 1, max: 60 }).withMessage('Name must be 1-60 characters'),
+  body('comment').optional({ nullable: true }).isString().trim().isLength({ max: 1000 }).withMessage('Comment must be at most 1000 characters'),
   body('rating').isInt({ min: 1, max: 5 }).withMessage('Rating must be between 1 and 5'),
   validateRequest,
   createReview

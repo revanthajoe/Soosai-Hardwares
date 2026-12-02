@@ -1,3 +1,4 @@
+import { useSeo } from '../hooks/useSeo';
 import { useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../services/api';
@@ -5,6 +6,7 @@ import { auth } from '../services/auth';
 import Alert from '../components/common/Alert';
 
 function AdminLoginPage() {
+  useSeo({ title: 'Admin login | Soosai Hardwares', noindex: true });
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);

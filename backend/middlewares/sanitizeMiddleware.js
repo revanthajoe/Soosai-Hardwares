@@ -1,17 +1,21 @@
 const xss = require('xss');
 
-const sanitizeValue = (value) => {
+// Credentials are compared, never rendered, so escaping them would only make a
+// password containing < or > fail to match its stored value.
+const RAW_KEYS = new Set(['password']);
+
+const sanitizeValue = (value, key) => {
   if (typeof value === 'string') {
-    return xss(value);
+    return RAW_KEYS.has(key) ? value : xss(value);
   }
 
   if (Array.isArray(value)) {
-    return value.map((item) => sanitizeValue(item));
+    return value.map((item) => sanitizeValue(item, key));
   }
 
   if (value && typeof value === 'object') {
-    return Object.keys(value).reduce((acc, key) => {
-      acc[key] = sanitizeValue(value[key]);
+    return Object.keys(value).reduce((acc, k) => {
+      acc[k] = sanitizeValue(value[k], k);
       return acc;
     }, {});
   }

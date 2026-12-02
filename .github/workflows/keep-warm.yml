@@ -7,6 +7,20 @@ name: Keep backend warm
 # Schedule is deliberately not 24/7: the free plan allows 750 instance-hours per
 # month, and ~17h/day works out to roughly 515h, leaving headroom for traffic.
 # The service is allowed to sleep overnight.
+#
+# Coverage and limits (reviewed 2026-12):
+# - 01:00-17:59 UTC is ~06:30-23:30 IST, so ordinary shop hours are covered.
+#   23:30-06:30 IST is deliberately left asleep; the first overnight visitor
+#   (or Googlebot) pays a 50s+ cold start, which the frontend retry logic and the
+#   SEO functions' 503 + Retry-After are built to absorb.
+# - GitHub scheduled workflows are best-effort: runs can start late or be
+#   skipped under load, so this does NOT guarantee zero cold starts. An external
+#   monitor (e.g. UptimeRobot, free, 5-minute interval) is the sturdier option.
+# - Every 10 minutes stays under Render's 15-minute idle timeout with margin.
+#   /api/health is excluded from the API rate limiter, so these pings can never
+#   consume visitors' quota or trigger HTTP 429.
+# - 24/7 pinging would use ~744 of the 750 free instance-hours per month,
+#   leaving no headroom, so the window is intentionally not widened.
 on:
   schedule:
     # Every 10 minutes, 01:00-17:59 UTC == ~06:30-23:30 IST.
@@ -26,11 +40,13 @@ jobs:
       - name: Ping health endpoint
         # --max-time is generous on purpose: if the instance has gone to sleep,
         # this request has to wait out the cold start rather than give up and
-        # leave it asleep.
+        # leave it asleep. Retries are few and spaced out so a struggling server
+        # is not hammered (curl's --retry also covers 429/5xx, hence the low cap).
         run: |
           curl -fsS \
+            --user-agent "soosai-keep-warm/1.0 (github-actions)" \
             --max-time 90 \
-            --retry 3 \
-            --retry-delay 15 \
+            --retry 2 \
+            --retry-delay 30 \
             --retry-connrefused \
             https://soosai-hardwares.onrender.com/api/health

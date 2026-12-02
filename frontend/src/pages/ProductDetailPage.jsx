@@ -7,6 +7,7 @@ import ReviewsSection from '../components/ReviewsSection';
 import WhatsAppOrderModal from '../components/WhatsAppOrderModal';
 import { toMediaUrl } from '../services/media';
 import { useShoppingLists } from '../hooks/useShoppingLists';
+import { useSeo, SITE_URL } from '../hooks/useSeo';
 
 function ProductDetailPage() {
   const { id } = useParams();
@@ -36,67 +37,36 @@ function ProductDetailPage() {
     void load();
   }, [id]);
 
-  // Dynamic SEO metadata
-  useEffect(() => {
-    if (!product) return;
-
-    const originalTitle = document.title;
-    document.title = `${product.name} | Soosai Hardwares`;
-
-    // Update or create meta description
-    let metaDesc = document.querySelector('meta[name="description"]');
-    const originalDesc = metaDesc ? metaDesc.getAttribute('content') : '';
-    if (!metaDesc) {
-      metaDesc = document.createElement('meta');
-      metaDesc.setAttribute('name', 'description');
-      document.head.appendChild(metaDesc);
-    }
-    const descText = product.description
+  // Per-product head. The serverless /api/product function already ships the
+  // same tags in the raw HTML for crawlers; this keeps client-side navigation
+  // in sync. A missing product is marked noindex.
+  const seoDescription = product
+    ? product.description
       ? `${product.name} — ${product.description.substring(0, 140)}. View details and order via WhatsApp at Soosai Hardwares.`
-      : `${product.name} from Soosai Hardwares. View product details and contact us on WhatsApp for availability and ordering.`;
-    metaDesc.setAttribute('content', descText);
-
-    // Canonical URL for this product, so the SPA doesn't report every route as
-    // the homepage canonical from index.html.
-    let canonical = document.querySelector('link[rel="canonical"]');
-    const originalCanonical = canonical ? canonical.getAttribute('href') : '';
-    if (!canonical) {
-      canonical = document.createElement('link');
-      canonical.setAttribute('rel', 'canonical');
-      document.head.appendChild(canonical);
-    }
-    canonical.setAttribute('href', `${window.location.origin}/products/${product.id}`);
-
-    // Product structured data for rich results.
-    const ldScript = document.createElement('script');
-    ldScript.type = 'application/ld+json';
-    ldScript.dataset.productSchema = 'true';
-    ldScript.textContent = JSON.stringify({
+      : `${product.name} from Soosai Hardwares. View product details and contact us on WhatsApp for availability and ordering.`
+    : undefined;
+  const productJsonLd = useMemo(() => {
+    if (!product) return undefined;
+    return {
       '@context': 'https://schema.org',
       '@type': 'Product',
       name: product.name,
       description: product.description || undefined,
-      image: product.image || undefined,
+      image: product.image ? [toMediaUrl(product.image)] : undefined,
       sku: String(product.id),
-      brand: { '@type': 'Brand', name: product.brand || 'Generic' },
+      brand: product.brand ? { '@type': 'Brand', name: product.brand } : undefined,
       category: product.category?.name || undefined,
-      offers: {
-        '@type': 'Offer',
-        availability: 'https://schema.org/InStock',
-        priceCurrency: 'INR',
-        url: `${window.location.origin}/products/${product.id}`,
-        seller: { '@type': 'Organization', name: 'Soosai Hardwares' },
-      },
-    });
-    document.head.appendChild(ldScript);
-
-    return () => {
-      document.title = originalTitle;
-      if (metaDesc) metaDesc.setAttribute('content', originalDesc);
-      if (canonical) canonical.setAttribute('href', originalCanonical);
-      ldScript.remove();
+      url: `${SITE_URL}/products/${product.id}`,
     };
   }, [product]);
+
+  useSeo({
+    title: product ? `${product.name} | Soosai Hardwares` : undefined,
+    description: seoDescription,
+    path: product ? `/products/${product.id}` : undefined,
+    noindex: !loading && !product,
+    jsonLd: productJsonLd,
+  });
 
   const galleryImages = useMemo(() => {
     if (!product) return [];

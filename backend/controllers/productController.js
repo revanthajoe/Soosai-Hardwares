@@ -12,6 +12,52 @@ const { invalidateSitemapCache } = require('./sitemapController');
 
 // Simple in-memory cache to reduce database queries
 const cache = new Map();
+const CACHE_MAX_ENTRIES = 200;
+
+// Bound the list cache: the key includes user-supplied search text, so without
+// a cap anyone could grow this Map indefinitely with random queries.
+const cacheSet = (key, data, ttlMs) => {
+  const now = Date.now();
+  if (cache.size >= CACHE_MAX_ENTRIES) {
+    for (const [k, v] of cache) {
+      if (v.expiresAt <= now) cache.delete(k);
+    }
+    // Still full of live entries: drop the oldest insertion.
+    if (cache.size >= CACHE_MAX_ENTRIES) {
+      cache.delete(cache.keys().next().value);
+    }
+  }
+  cache.set(key, { data, expiresAt: now + ttlMs });
+};
+
+// Exposed so other controllers (categories) can drop stale list/brand pages.
+const clearProductCache = () => cache.clear();
+
+// Upload middleware runs before the controller, so when the controller then
+// rejects the request the freshly uploaded asset would be orphaned.
+const discardUpload = async (req) => {
+  if (!req.cloudinaryPublicId) return;
+  try {
+    await deleteFromCloudinary(req.cloudinaryPublicId);
+  } catch (err) {
+    logger.warn(`Failed to discard orphaned upload ${req.cloudinaryPublicId}: ${err.message}`);
+  }
+};
+
+const parseBool = (value) => value === true || value === 'true';
+
+// Slugs must be non-empty and unique. Names with no ASCII letters/digits
+// (e.g. Tamil) slugify to '' so fall back to a generic base, then suffix.
+const uniqueSlug = async (name, excludeId = null) => {
+  const baseSlug = slugify(name) || 'product';
+  let slug = baseSlug;
+  let count = 1;
+  while (await Product.findOneBySlug(slug, excludeId)) {
+    slug = `${baseSlug}-${count}`;
+    count++;
+  }
+  return slug;
+};
 
 /**
  * @swagger
@@ -111,7 +157,7 @@ const getProducts = asyncHandler(async (req, res) => {
     },
   };
 
-  cache.set(cacheKey, { data: responseData, expiresAt: Date.now() + 30000 }); // Cache for 30 seconds
+  cacheSet(cacheKey, responseData, 30000); // Cache for 30 seconds
 
   res.status(200).json(responseData);
 });
@@ -143,7 +189,7 @@ const getBrands = asyncHandler(async (req, res) => {
     data: brands,
   };
 
-  cache.set(cacheKey, { data: responseData, expiresAt: Date.now() + 300000 }); // Cache for 5 minutes
+  cacheSet(cacheKey, responseData, 300000); // Cache for 5 minutes
 
   res.status(200).json(responseData);
 });
@@ -293,6 +339,7 @@ const createProduct = asyncHandler(async (req, res) => {
 
   // Validate required fields
   if (!name || !categoryId) {
+    await discardUpload(req);
     return res.status(400).json({
       success: false,
       message: 'Missing required fields: name, categoryId',
@@ -304,6 +351,7 @@ const createProduct = asyncHandler(async (req, res) => {
   const category = await Category.findById(parseInt(categoryId));
   if (!category) {
     logger.warn(`Invalid category: ${categoryId}`);
+    await discardUpload(req);
     return res.status(400).json({
       success: false,
       message: 'Category not found',
@@ -311,33 +359,28 @@ const createProduct = asyncHandler(async (req, res) => {
     });
   }
 
-  // Generate slug & check if already exists
-  const baseSlug = slugify(name);
-  let slug = baseSlug;
-  const existing = await Product.findOneBySlug(slug);
-  if (existing) {
-    return res.status(400).json({
-      success: false,
-      message: 'Product already exists',
-      statusCode: 400,
-    });
-  }
-
+  const slug = await uniqueSlug(name);
   const image = req.cloudinaryUrl || '';
 
   // Create product
-  const product = await Product.create({
-    name: name.trim(),
-    slug,
-    category_id: parseInt(categoryId),
-    brand: (brand || '').trim(),
-    unit: (unit || 'piece').trim(),
-    nickname: (nickname || '').trim(),
-    description: (description || '').trim(),
-    image,
-    is_active: isActive !== 'false',
-    is_featured: isFeatured === 'true',
-  });
+  let product;
+  try {
+    product = await Product.create({
+      name: name.trim(),
+      slug,
+      category_id: parseInt(categoryId),
+      brand: (brand || '').trim(),
+      unit: (unit || 'piece').trim(),
+      nickname: (nickname || '').trim(),
+      description: (description || '').trim(),
+      image,
+      is_active: isActive === undefined ? true : parseBool(isActive),
+      is_featured: parseBool(isFeatured),
+    });
+  } catch (err) {
+    await discardUpload(req);
+    throw err;
+  }
 
   // Invalidate after the write lands, so a concurrent read cannot repopulate
   // the cache with pre-write data in the gap.
@@ -417,6 +460,7 @@ const updateProduct = asyncHandler(async (req, res) => {
   const existingProduct = await Product.findById(productId);
   if (!existingProduct) {
     logger.warn(`Product not found for update: ${productId}`);
+    await discardUpload(req);
     return res.status(404).json({
       success: false,
       message: 'Product not found',
@@ -430,6 +474,7 @@ const updateProduct = asyncHandler(async (req, res) => {
   if (categoryId) {
     const category = await Category.findById(parseInt(categoryId));
     if (!category) {
+      await discardUpload(req);
       return res.status(400).json({
         success: false,
         message: 'Category not found',
@@ -441,15 +486,8 @@ const updateProduct = asyncHandler(async (req, res) => {
 
   // Update slug if name changed
   if (name && name !== existingProduct.name) {
-    const baseSlug = slugify(name);
-    let slug = baseSlug;
-    let count = 1;
-    while (await Product.findOneBySlug(slug, productId)) {
-      slug = `${baseSlug}-${count}`;
-      count++;
-    }
     updates.name = name.trim();
-    updates.slug = slug;
+    updates.slug = await uniqueSlug(name, productId);
   }
 
   // Update other fields
@@ -457,12 +495,24 @@ const updateProduct = asyncHandler(async (req, res) => {
   if (unit !== undefined) updates.unit = (unit || 'piece').trim();
   if (nickname !== undefined) updates.nickname = (nickname || '').trim();
   if (description !== undefined) updates.description = (description || '').trim();
-  if (isActive !== undefined) updates.is_active = isActive === 'true' || isActive === true;
-  if (isFeatured !== undefined) updates.is_featured = isFeatured === 'true' || isFeatured === true;
+  if (isActive !== undefined) updates.is_active = parseBool(isActive);
+  if (isFeatured !== undefined) updates.is_featured = parseBool(isFeatured);
 
-  // Update image if new one uploaded to Cloudinary
+  // Point the product at the new image first; only once that write has
+  // succeeded is it safe to destroy the old asset.
   if (req.cloudinaryUrl) {
-    // Delete old image from Cloudinary if it exists
+    updates.image = req.cloudinaryUrl;
+  }
+
+  let updatedProduct;
+  try {
+    updatedProduct = await Product.update(productId, updates);
+  } catch (err) {
+    await discardUpload(req);
+    throw err;
+  }
+
+  if (req.cloudinaryUrl) {
     const oldPublicId = getPublicIdFromUrl(existingProduct.image);
     if (oldPublicId) {
       try {
@@ -472,10 +522,7 @@ const updateProduct = asyncHandler(async (req, res) => {
         logger.warn(`Failed to delete old Cloudinary image: ${err.message}`);
       }
     }
-    updates.image = req.cloudinaryUrl;
   }
-
-  const updatedProduct = await Product.update(productId, updates);
 
   // Invalidate after the write lands, not before.
   cache.clear();
@@ -559,6 +606,7 @@ const deleteProduct = asyncHandler(async (req, res) => {
 });
 
 module.exports = {
+  clearProductCache,
   getProducts,
   getBrands,
   getProductById,

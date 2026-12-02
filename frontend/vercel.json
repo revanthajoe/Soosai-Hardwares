@@ -1,12 +1,63 @@
 {
+  "functions": {
+    "api/*.js": {
+      "includeFiles": "dist/index.html",
+      "maxDuration": 10
+    }
+  },
   "rewrites": [
     {
       "source": "/sitemap.xml",
       "destination": "https://soosai-hardwares.onrender.com/api/sitemap"
     },
     {
-      "source": "/(.*)",
+      "source": "/products/:id",
+      "destination": "/api/product?id=:id"
+    },
+    {
+      "source": "/",
       "destination": "/index.html"
+    },
+    {
+      "source": "/products",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/admin/:path*",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/(.*)",
+      "destination": "/api/notfound"
+    }
+  ],
+  "headers": [
+    {
+      "source": "/sitemap.xml",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, s-maxage=3600, stale-while-revalidate=86400"
+        }
+      ]
+    },
+    {
+      "source": "/admin",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        }
+      ]
+    },
+    {
+      "source": "/admin/(.*)",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        }
+      ]
     }
   ]
 }

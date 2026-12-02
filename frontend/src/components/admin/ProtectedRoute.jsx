@@ -2,10 +2,12 @@ import { Navigate, useLocation } from 'react-router-dom';
 import { useEffect, useState } from 'react';
 import { auth } from '../../services/auth';
 import { api } from '../../services/api';
+import { useSeo } from '../../hooks/useSeo';
 
 function ProtectedRoute({ children }) {
   const location = useLocation();
   const [status, setStatus] = useState('checking'); // 'checking' | 'ok' | 'denied'
+  useSeo({ noindex: true });
 
   useEffect(() => {
     if (!auth.isLoggedIn()) {
@@ -13,10 +15,17 @@ function ProtectedRoute({ children }) {
       return;
     }
 
-    // Verify the stored token is still valid
-    api.health()
+    // Verify the stored token with the server (an authenticated endpoint) -
+    // /health is public and would accept any garbage token.
+    api.verifySession()
       .then(() => setStatus('ok'))
-      .catch(() => {
+      .catch((error) => {
+        // A cold-start/network failure doesn't prove the token is bad; keep
+        // the session and let the admin retry rather than logging them out.
+        if (error?.isColdStart) {
+          setStatus('ok');
+          return;
+        }
         auth.clearSession();
         setStatus('denied');
       });

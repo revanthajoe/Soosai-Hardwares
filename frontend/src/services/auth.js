@@ -1,4 +1,4 @@
-import { safeGetItem, safeRemoveItem, safeSetItem } from '../utils/storage';
+import { safeGetItem, safeRemoveItem, safeSetItem } from '../utils/storage.js';
 
 const TOKEN_KEY = 'shop_admin_token';
 const USER_KEY = 'shop_admin_user';

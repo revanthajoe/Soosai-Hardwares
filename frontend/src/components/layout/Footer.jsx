@@ -1,3 +1,5 @@
+import { Link } from 'react-router-dom';
+
 function Footer() {
   return (
     <footer className="site-footer">
@@ -5,6 +7,9 @@ function Footer() {
         <div>
           <h4>Soosai Hardwares</h4>
           <p>Your neighborhood materials and tools partner.</p>
+          <p>
+            <Link to="/">Home</Link> · <Link to="/products">All products</Link>
+          </p>
         </div>
         <div>
           <h4>Contact</h4>

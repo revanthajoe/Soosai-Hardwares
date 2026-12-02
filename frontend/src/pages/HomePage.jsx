@@ -8,8 +8,14 @@ import ReviewsSection from '../components/ReviewsSection';
 import AdsSection from '../components/AdsSection';
 import WhatsAppOrderModal from '../components/WhatsAppOrderModal';
 import { useShoppingLists } from '../hooks/useShoppingLists';
+import { useSeo } from '../hooks/useSeo';
 
 function HomePage() {
+  useSeo({
+    title: 'Soosai Hardwares — Hardware Shop in Tirunelveli',
+    description: 'Soosai Hardwares, Tirunelveli: building materials, tools and hardware. Browse products and order via WhatsApp.',
+    path: '/',
+  });
   const [featuredProducts, setFeaturedProducts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');

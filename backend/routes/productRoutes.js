@@ -17,8 +17,14 @@ const validateRequest = require('../utils/validateRequest');
 
 const router = express.Router();
 
+// activeOnly=false exposes drafts/hidden products, so it is admin-only. Public
+// callers never pass it; the admin dashboard does, with its bearer token.
+const requireAdminForInactive = (req, res, next) =>
+  req.query.activeOnly === 'false' ? protect(req, res, next) : next();
+
 router.get(
   '/',
+  requireAdminForInactive,
   query('page').optional().isInt({ min: 1 }).withMessage('Page must be a positive integer.'),
   query('limit').optional().isInt({ min: 1, max: 200 }).withMessage('Limit must be between 1 and 200.'),
   query('category').optional().isInt({ min: 1 }).withMessage('Category must be a valid integer.'),
