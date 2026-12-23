@@ -45,9 +45,15 @@ test('static files are never rewritten', () => {
 });
 
 test('SPA routes go to the shell', () => {
-  for (const p of ['/', '/products', '/products/', '/products?x=1', '/admin', '/admin/', '/admin/dashboard', '/admin/products/3/edit']) {
+  for (const p of ['/', '/admin', '/admin/', '/admin/dashboard', '/admin/products/3/edit']) {
     const r = route(p);
     assert.equal(r.path, '/index.html', p);
+  }
+});
+
+test('catalog routes use the shell with catalog metadata', () => {
+  for (const p of ['/products', '/products/', '/products?x=1']) {
+    assert.equal(route(p).path, '/catalog.html', p);
   }
 });
 

@@ -1,5 +1,29 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
+import { applyHead, SITE_URL } from './api/_seo.js'
+import { catalogSeo } from './src/catalogSeo.js'
+
+const catalogHtml = {
+  name: 'catalog-html',
+  apply: 'build',
+  generateBundle: {
+    order: 'post',
+    handler(_options, bundle) {
+      const index = bundle['index.html'];
+      if (index?.type !== 'asset' || typeof index.source !== 'string') {
+        this.error('The storefront HTML is missing from the build.');
+      }
+      this.emitFile({
+        type: 'asset',
+        fileName: 'catalog.html',
+        source: applyHead(index.source, {
+          ...catalogSeo,
+          canonical: `${SITE_URL}${catalogSeo.path}`,
+        }),
+      });
+    },
+  },
+};
 
 // https://vite.dev/config/
 export default defineConfig(({ command }) => {
@@ -13,7 +37,7 @@ export default defineConfig(({ command }) => {
   }
 
   return {
-    plugins: [react()],
+    plugins: [react(), catalogHtml],
     server: {
       port: 5173,
       proxy: {

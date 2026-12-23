@@ -11,12 +11,33 @@ const send = (res, status, html, cache) => {
   res.end(html);
 };
 
-const unavailable = (res, retryAfter) => {
+const getShell = async () => {
+  try {
+    return await loadShell();
+  } catch {
+    return null;
+  }
+};
+
+const unavailable = (res, retryAfter, shell) => {
+  const message = 'The product is temporarily unavailable. Please try again shortly.';
   res.statusCode = 503;
   res.setHeader('Retry-After', String(retryAfter));
   res.setHeader('Cache-Control', 'no-store');
-  res.end('Service temporarily unavailable');
+  if (!shell) {
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    return res.end(message);
+  }
+
+  // Let the browser start the app and use its existing API retry logic.
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  return res.end(shell.replace(
+    /<div id="root">[\s\S]*?<\/div>/,
+    () => `<div id="root"><h1>Product temporarily unavailable</h1><p>${message}</p><p><a href="/products">Browse products</a></p></div>`
+  ));
 };
+
+const apiUnavailable = async (res) => unavailable(res, 120, await getShell());
 
 const notFoundPage = (shell, title, description) =>
   applyHead(shell, {
@@ -28,14 +49,6 @@ const notFoundPage = (shell, title, description) =>
 
 export default async function handler(req, res) {
   const id = String(req.query.id || '');
-
-  const getShell = async () => {
-    try {
-      return await loadShell();
-    } catch {
-      return null;
-    }
-  };
 
   if (!/^[1-9]\d{0,9}$/.test(id)) {
     const shell = await getShell();
@@ -56,7 +69,7 @@ export default async function handler(req, res) {
   } catch {
     // Sleeping/unreachable backend: tell crawlers to retry later instead of
     // serving a thin 200 page that gets classified as a soft 404.
-    return unavailable(res, 120);
+    return apiUnavailable(res);
   }
 
   if (apiResponse.status === 404) {
@@ -71,16 +84,16 @@ export default async function handler(req, res) {
   }
 
   if (!apiResponse.ok) {
-    return unavailable(res, 120);
+    return apiUnavailable(res);
   }
 
   let product;
   try {
     ({ data: product } = await apiResponse.json());
   } catch {
-    return unavailable(res, 120);
+    return apiUnavailable(res);
   }
-  if (!product || !product.id || !product.name) return unavailable(res, 120);
+  if (!product || !product.id || !product.name) return apiUnavailable(res);
 
   const shell = await getShell();
   if (!shell) return unavailable(res, 60);

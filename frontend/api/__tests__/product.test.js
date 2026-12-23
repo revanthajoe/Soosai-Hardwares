@@ -122,6 +122,9 @@ test('backend failures -> 503 + Retry-After + no-store', async () => {
     assert.equal(res.statusCode, 503, name);
     assert.ok(Number(res.headers['retry-after']) > 0, name);
     assert.equal(res.headers['cache-control'], 'no-store', name);
+    assert.match(res.headers['content-type'], /^text\/html/, name);
+    assert.match(res.body, /<script type="module"[^>]*src=/, name);
+    assert.match(res.body, /<a href="\/products">Browse products<\/a>/, name);
   }
 });
 

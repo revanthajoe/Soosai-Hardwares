@@ -6,11 +6,11 @@ Site: https://soosai-hardwares.vercel.app (Vercel SPA + serverless functions in 
 
 | URL | Served by | Status | Indexable |
 | --- | --- | --- | --- |
-| `/`, `/products` (also with trailing slash) | static `index.html` (rewrite) | 200 | yes, canonical = itself |
+| `/`, `/products` (also with trailing slash) | static `index.html` and `catalog.html` | 200 | yes, canonical = itself |
 | `/products?category=1`, `?q=..`, `?page=2` | same shell; `useSeo` adds `noindex, follow` and canonical `/products` | 200 | no |
 | `/products/:id` (existing) | `api/product.js`: product title, description, canonical, og/twitter, Product JSON-LD, crawlable `<h1>` | 200 | yes |
 | `/products/:id` (missing, non-numeric, > 10 digits) | `api/product.js` | 404 + `noindex` | no |
-| `/products/:id` while backend asleep/down/5xx/timeout | `api/product.js` | 503 + `Retry-After` + `no-store` | retried later |
+| `/products/:id` while backend asleep/down/5xx/timeout | `api/product.js` serves the app shell so the browser can retry | 503 + `Retry-After` + `no-store` | retried later |
 | `/admin`, `/admin/*` | shell + `X-Robots-Tag: noindex, nofollow` header + client `noindex` | 200 | no |
 | any other URL | `api/notfound.js` | 404 + `noindex` | no |
 | `/sitemap.xml` | proxy to Render `/api/sitemap` | 200, or 503 + Retry-After when the DB is down and no cached copy | n/a |

@@ -20,7 +20,7 @@
     },
     {
       "source": "/products",
-      "destination": "/index.html"
+      "destination": "/catalog.html"
     },
     {
       "source": "/admin/:path*",
