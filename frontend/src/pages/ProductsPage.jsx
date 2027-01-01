@@ -8,8 +8,18 @@ import Loader from '../components/common/Loader';
 import Alert from '../components/common/Alert';
 import WhatsAppOrderModal from '../components/WhatsAppOrderModal';
 import { useShoppingLists } from '../hooks/useShoppingLists';
-import { useSeo } from '../hooks/useSeo';
-import { catalogSeo } from '../catalogSeo';
+import CategoryLinks from '../components/catalog/CategoryLinks';
+import Breadcrumbs from '../components/common/Breadcrumbs';
+import { useSeo, SITE_URL } from '../hooks/useSeo';
+import {
+  PRODUCTS_H1,
+  PRODUCTS_TITLE,
+  breadcrumbJsonLd,
+  productsDescription,
+} from '../seo/copy';
+
+const PRODUCTS_TRAIL = [{ name: 'Home', href: '/' }, { name: 'Products' }];
+const PRODUCTS_JSON_LD = breadcrumbJsonLd(PRODUCTS_TRAIL, SITE_URL);
 
 const PER_PAGE = 9;
 
@@ -18,11 +28,15 @@ function ProductsPage() {
   // Filtered/searched/paginated views are duplicates of /products; keep them
   // out of the index and point them at the canonical listing.
   const isFilteredView = Array.from(searchParams.keys()).length > 0;
-  useSeo({
-    ...catalogSeo,
-    noindex: isFilteredView,
-  });
   const [categories, setCategories] = useState([]);
+  useSeo({
+    title: PRODUCTS_TITLE,
+    // Same wording as the server-rendered HTML (api/_pages.js).
+    description: productsDescription(categories, categories.map((category) => ({ categoryId: category.id }))),
+    path: '/products',
+    noindex: isFilteredView,
+    jsonLd: PRODUCTS_JSON_LD,
+  });
   const [products, setProducts] = useState([]);
   const [totalPages, setTotalPages] = useState(1);
   const {
@@ -119,9 +133,10 @@ function ProductsPage() {
 
   return (
     <div className="container page-gap">
+      <Breadcrumbs trail={PRODUCTS_TRAIL} />
       <section className="panel">
         <div className="toolbar">
-          <h1>Products</h1>
+          <h1>{PRODUCTS_H1}</h1>
           <ProductFilters 
             search={search} setSearch={(q) => updateFilters({ q })}
             category={category} setCategory={(c) => updateFilters({ category: c })} categories={categories}
@@ -130,6 +145,8 @@ function ProductsPage() {
             onReset={() => updateFilters({ q: '', category: '', brand: '', sortBy: 'featured', page: '1' })}
           />
         </div>
+
+        <CategoryLinks />
 
         <div className="grid two">
           <section className="panel compact">

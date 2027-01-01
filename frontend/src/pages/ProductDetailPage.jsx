@@ -8,6 +8,16 @@ import WhatsAppOrderModal from '../components/WhatsAppOrderModal';
 import { toMediaUrl } from '../services/media';
 import { useShoppingLists } from '../hooks/useShoppingLists';
 import { useSeo, SITE_URL } from '../hooks/useSeo';
+import Breadcrumbs from '../components/common/Breadcrumbs';
+import {
+  BUSINESS,
+  breadcrumbJsonLd,
+  productDescription,
+  productJsonLd,
+  productLabel,
+  productTrail,
+} from '../seo/copy';
+import { Link } from 'react-router-dom';
 
 function ProductDetailPage() {
   const { id } = useParams();
@@ -37,36 +47,42 @@ function ProductDetailPage() {
     void load();
   }, [id]);
 
-  // Per-product head. The serverless /api/product function already ships the
-  // same tags in the raw HTML for crawlers; this keeps client-side navigation
-  // in sync. A missing product is marked noindex.
-  const seoDescription = product
-    ? product.description
-      ? `${product.name} — ${product.description.substring(0, 140)}. View details and order via WhatsApp at Soosai Hardwares.`
-      : `${product.name} from Soosai Hardwares. View product details and contact us on WhatsApp for availability and ordering.`
-    : undefined;
-  const productJsonLd = useMemo(() => {
+  // Per-product head. The serverless /api/product function ships the same
+  // tags and JSON-LD in the raw HTML for crawlers; this keeps client-side
+  // navigation identical. A missing product is marked noindex.
+  const trail = useMemo(() => (product ? productTrail(product) : []), [product]);
+  const productSchema = useMemo(() => {
     if (!product) return undefined;
-    return {
-      '@context': 'https://schema.org',
-      '@type': 'Product',
-      name: product.name,
-      description: product.description || undefined,
-      image: product.image ? [toMediaUrl(product.image)] : undefined,
-      sku: String(product.id),
-      brand: product.brand ? { '@type': 'Brand', name: product.brand } : undefined,
-      category: product.category?.name || undefined,
-      url: `${SITE_URL}/products/${product.id}`,
-    };
-  }, [product]);
+    return [
+      productJsonLd(product, SITE_URL, product.image ? toMediaUrl(product.image) : null),
+      breadcrumbJsonLd(trail, SITE_URL),
+    ];
+  }, [product, trail]);
 
   useSeo({
-    title: product ? `${product.name} | Soosai Hardwares` : undefined,
-    description: seoDescription,
+    title: product ? `${product.name} | ${BUSINESS.name}` : undefined,
+    description: product ? productDescription(product) : undefined,
     path: product ? `/products/${product.id}` : undefined,
     noindex: !loading && !product,
-    jsonLd: productJsonLd,
+    jsonLd: productSchema,
   });
+
+  // Related products from the same category (internal linking). Best effort:
+  // a failure just means no related list, never an error state.
+  const [related, setRelated] = useState([]);
+  useEffect(() => {
+    if (!product?.categoryId) return undefined;
+    let active = true;
+    api
+      .getProducts(`?category=${product.categoryId}&limit=7`)
+      .then((res) => {
+        if (active) setRelated((res.data || []).filter((item) => item.id !== product.id).slice(0, 6));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [product?.id, product?.categoryId]);
 
   const galleryImages = useMemo(() => {
     if (!product) return [];
@@ -100,6 +116,7 @@ function ProductDetailPage() {
 
   return (
     <div className="container page-gap">
+      <Breadcrumbs trail={trail} />
       <section className="panel detail-layout">
         <div className="detail-media">
           {selectedImage ? (
@@ -172,6 +189,24 @@ function ProductDetailPage() {
           </button>
         </div>
       </section>
+
+      {related.length ? (
+        <section className="panel related-products">
+          <h2>More {product.category?.name || 'products'}</h2>
+          <ul>
+            {related.map((item) => (
+              <li key={item.id}>
+                <Link to={`/products/${item.id}`}>{productLabel(item)}</Link>
+              </li>
+            ))}
+          </ul>
+          {product.category?.slug ? (
+            <p>
+              <Link to={`/category/${product.category.slug}`}>See all {product.category.name}</Link>
+            </p>
+          ) : null}
+        </section>
+      ) : null}
 
       <ReviewsSection
         targetId={product.id}

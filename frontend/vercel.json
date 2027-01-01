@@ -1,7 +1,8 @@
 {
+  "trailingSlash": false,
   "functions": {
     "api/*.js": {
-      "includeFiles": "dist/index.html",
+      "includeFiles": "dist/app.html",
       "maxDuration": 10
     }
   },
@@ -15,16 +16,24 @@
       "destination": "/api/product?id=:id"
     },
     {
+      "source": "/category/:slug",
+      "destination": "/api/page?type=category&slug=:slug"
+    },
+    {
       "source": "/",
-      "destination": "/index.html"
+      "destination": "/api/page?type=home"
     },
     {
       "source": "/products",
-      "destination": "/catalog.html"
+      "destination": "/api/page?type=products"
+    },
+    {
+      "source": "/admin",
+      "destination": "/app.html"
     },
     {
       "source": "/admin/:path*",
-      "destination": "/index.html"
+      "destination": "/app.html"
     },
     {
       "source": "/(.*)",
@@ -42,6 +51,15 @@
       ]
     },
     {
+      "source": "/app.html",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        }
+      ]
+    },
+    {
       "source": "/admin",
       "headers": [
         {
@@ -52,6 +70,15 @@
     },
     {
       "source": "/admin/(.*)",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        }
+      ]
+    },
+    {
+      "source": "/api/(.*)",
       "headers": [
         {
           "key": "X-Robots-Tag",

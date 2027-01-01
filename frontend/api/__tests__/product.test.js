@@ -46,7 +46,8 @@ test('200 product: head, JSON-LD and body are product specific', async () => {
   assert.match(h, /name="description" content="Hammer 500g — Steel head/);
   assert.match(h, /property="og:image" content="https:\/\/soosai-hardwares\.onrender\.com\/uploads\/a\.png"/);
   assert.doesNotMatch(h, /Hardware Made Easy<\/title>/);
-  assert.match(h, /<div id="root"><h1>Hammer 500g<\/h1>/);
+  assert.match(h, /<div id="root"><nav aria-label="Breadcrumb">/);
+  assert.match(h, /<h1>Hammer 500g<\/h1>/);
   assert.doesNotMatch(h, /<meta name="robots"/);
   const [data] = ssrLd(h);
   assert.equal(data['@type'], 'Product');
@@ -141,23 +142,23 @@ test('API call is bounded by an abort signal', async () => {
 test('shell is read from disk without a network call', async () => {
   stubFetch(() => jsonResponse(200, item()));
   await run(product, { id: '7' });
-  assert.deepEqual(calls.filter((c) => c.endsWith('index.html')), []);
+  assert.deepEqual(calls.filter((c) => c.endsWith('app.html')), []);
 });
 
 test('shell falls back to the network; both failing -> 503', async (t) => {
-  if (existsSync(new URL('../../dist/index.html', import.meta.url))) return t.skip('a built dist/index.html exists');
+  if (existsSync(new URL('../../dist/app.html', import.meta.url))) return t.skip('a built dist/app.html exists');
   const saved = process.env.SHELL_PATH;
   process.env.SHELL_PATH = '/definitely/missing.html';
   try {
     stubFetch((url) =>
-      String(url).endsWith('index.html')
+      String(url).endsWith('app.html')
         ? { ok: true, status: 200, text: async () => '<html><head><title>x</title></head><body></body></html>' }
         : jsonResponse(200, item())
     );
     assert.equal((await run(product, { id: '7' })).statusCode, 200);
     resetShellCache();
     stubFetch((url) => {
-      if (String(url).endsWith('index.html')) throw new Error('down');
+      if (String(url).endsWith('app.html')) throw new Error('down');
       return jsonResponse(200, item());
     });
     assert.equal((await run(product, { id: '7' })).statusCode, 503);

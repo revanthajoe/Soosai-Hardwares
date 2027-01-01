@@ -1,29 +1,48 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
-import { applyHead, SITE_URL } from './api/_seo.js'
-import { catalogSeo } from './src/catalogSeo.js'
 
-const catalogHtml = {
-  name: 'catalog-html',
-  apply: 'build',
-  generateBundle: {
-    order: 'post',
-    handler(_options, bundle) {
-      const index = bundle['index.html'];
-      if (index?.type !== 'asset' || typeof index.source !== 'string') {
-        this.error('The storefront HTML is missing from the build.');
-      }
+// One canonical origin for every SEO surface (canonical tags, Open Graph,
+// robots.txt, structured data). Set SITE_URL (or VITE_SITE_URL) at build time
+// when the site moves to a custom domain; nothing else hardcodes the host.
+const SITE_URL = (process.env.VITE_SITE_URL || process.env.SITE_URL || 'https://soosai-hardwares.vercel.app').replace(/\/$/, '')
+
+const seoPlugin = () => {
+  let outDir = 'dist'
+  let root = process.cwd()
+  return {
+    name: 'soosai-seo',
+    configResolved(config) {
+      outDir = config.build.outDir
+      root = config.root
+    },
+    transformIndexHtml(html) {
+      return html.replaceAll('%SITE_URL%', SITE_URL)
+    },
+    generateBundle() {
       this.emitFile({
         type: 'asset',
-        fileName: 'catalog.html',
-        source: applyHead(index.source, {
-          ...catalogSeo,
-          canonical: `${SITE_URL}${catalogSeo.path}`,
-        }),
-      });
+        fileName: 'robots.txt',
+        source: `User-agent: *
+Allow: /
+Disallow: /admin
+
+Sitemap: ${SITE_URL}/sitemap.xml
+`,
+      })
     },
-  },
-};
+    // Vercel serves a static dist/index.html for "/" before any rewrite runs,
+    // which would bypass the serverless homepage renderer. The SPA shell is
+    // therefore shipped as app.html; vercel.json routes /admin/* to it and the
+    // api/*.js functions read it to build their HTML.
+    closeBundle() {
+      const from = path.resolve(root, outDir, 'index.html')
+      const to = path.resolve(root, outDir, 'app.html')
+      if (fs.existsSync(from)) fs.renameSync(from, to)
+    },
+  }
+}
 
 // https://vite.dev/config/
 export default defineConfig(({ command }) => {
@@ -37,7 +56,10 @@ export default defineConfig(({ command }) => {
   }
 
   return {
-    plugins: [react(), catalogHtml],
+    plugins: [react(), ...(command === 'build' ? [seoPlugin()] : [])],
+    define: {
+      'import.meta.env.VITE_SITE_URL': JSON.stringify(SITE_URL),
+    },
     server: {
       port: 5173,
       proxy: {

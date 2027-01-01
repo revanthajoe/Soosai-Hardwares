@@ -20,8 +20,18 @@ const { supabase } = require(path.join(backend, 'config', 'db.js'));
 const { getSitemap, invalidateSitemapCache } = require(path.join(backend, 'controllers', 'sitemapController.js'));
 
 let result;
-supabase.from = () => {
-  const q = { select: () => q, eq: () => q, order: () => q, then: (ok, bad) => Promise.resolve(result()).then(ok, bad) };
+let rangeCalls;
+supabase.from = (table) => {
+  const q = {
+    select: () => q,
+    eq: () => q,
+    order: () => q,
+    range: (from, to) => {
+      rangeCalls.push([from, to]);
+      return q;
+    },
+    then: (ok, bad) => Promise.resolve(result(table, rangeCalls.length)).then(ok, bad),
+  };
   return q;
 };
 
@@ -66,7 +76,10 @@ const products = [
   { id: 3, name: 'No date', image: null, updated_at: null },
 ];
 
-beforeEach(() => invalidateSitemapCache());
+beforeEach(() => {
+  invalidateSitemapCache();
+  rangeCalls = [];
+});
 
 test('valid, unique, filter-free sitemap', async () => {
   result = () => ({ data: products, error: null });
@@ -131,4 +144,35 @@ test('stale copy is served when a later generation fails', async () => {
   } finally {
     Date.now = realNow;
   }
+});
+
+test('category pages: only categories with enough products are listed', async () => {
+  const cats = [
+    { id: 1, slug: 'paints' },
+    { id: 2, slug: 'putty' },
+    { id: 3, slug: 'no-slug-cat' },
+  ];
+  const many = [1, 2, 3, 4].map((n) => ({ id: n, name: `P${n}`, image: null, category_id: 1, updated_at: `2026-0${n}-01T00:00:00Z` }));
+  many.push({ id: 9, name: 'Lonely', image: null, category_id: 2, updated_at: '2026-05-01T00:00:00Z' });
+  result = (table) => (table === 'categories' ? { data: cats, error: null } : { data: many, error: null });
+  const res = await call();
+  const locs = [...res.body.matchAll(/<loc>([^<]*)<\/loc>/g)].map((m) => m[1]);
+  assert.ok(locs.includes('https://soosai-hardwares.vercel.app/category/paints'));
+  assert.ok(!locs.some((l) => l.includes('/category/putty')), 'thin category must not be listed');
+  assert.equal(new Set(locs).size, locs.length);
+  assert.match(res.body, /category\/paints<\/loc>\s*<lastmod>2026-04-01/);
+  // no arbitrary ranking hints
+  assert.doesNotMatch(res.body, /<priority>|<changefreq>/);
+});
+
+test('catalogue larger than one database page is read completely (no silent truncation)', async () => {
+  const page = (offset, n) => Array.from({ length: n }, (_, i) => ({ id: offset + i + 1, name: `P${offset + i}`, image: null, category_id: 1, updated_at: '2026-01-01T00:00:00Z' }));
+  result = (table, calls) => {
+    if (table === 'categories') return { data: [], error: null };
+    return { data: calls === 1 ? page(0, 1000) : page(1000, 250), error: null };
+  };
+  const res = await call();
+  const productLocs = [...res.body.matchAll(/<loc>[^<]*\/products\/\d+<\/loc>/g)];
+  assert.equal(productLocs.length, 1250);
+  assert.deepEqual(rangeCalls, [[0, 999], [1000, 1999]]);
 });

@@ -1,6 +1,8 @@
 import { useEffect } from 'react';
 
-const SITE_URL = 'https://soosai-hardwares.vercel.app';
+// Single canonical origin, injected at build time (vite.config.js). Change
+// SITE_URL there/in the build environment for a custom-domain migration.
+const SITE_URL = import.meta.env.VITE_SITE_URL || 'https://soosai-hardwares.vercel.app';
 
 // Finds the tag matching `selector`, or creates it, and returns it with a
 // function that restores its previous state on cleanup.
@@ -26,7 +28,8 @@ const upsert = (selector, create) => {
  * @param {object} [opts.jsonLd] structured data to inject while mounted
  */
 export function useSeo({ title, description, path, noindex = false, jsonLd } = {}) {
-  const jsonLdText = jsonLd ? JSON.stringify(jsonLd).replace(/</g, '\\u003c') : '';
+  // Accepts one block or an array; serialised once so effect deps stay stable.
+  const jsonLdText = jsonLd ? JSON.stringify([].concat(jsonLd)) : '';
 
   useEffect(() => {
     const restore = [];
@@ -73,15 +76,19 @@ export function useSeo({ title, description, path, noindex = false, jsonLd } = {
     }
 
     if (jsonLdText) {
-      // The server-rendered product JSON-LD (api/product.js) is replaced by the
-      // client one so a direct landing does not carry two Product blocks.
+      // The server-rendered JSON-LD (api/*.js, marked data-ssr) is replaced by
+      // the client's identical blocks, so a direct landing never carries two
+      // copies of the same schema.
       document.head.querySelectorAll('script[data-ssr="true"]').forEach((node) => node.remove());
-      const script = document.createElement('script');
-      script.type = 'application/ld+json';
-      script.dataset.seo = 'true';
-      script.textContent = jsonLdText;
-      document.head.appendChild(script);
-      restore.push(() => script.remove());
+      for (const block of JSON.parse(jsonLdText)) {
+        const script = document.createElement('script');
+        script.type = 'application/ld+json';
+        script.dataset.seo = 'true';
+        // "<" is escaped so page text can never close the script tag.
+        script.textContent = JSON.stringify(block).replace(/</g, '\\u003c');
+        document.head.appendChild(script);
+        restore.push(() => script.remove());
+      }
     }
 
     return () => restore.reverse().forEach((fn) => fn());

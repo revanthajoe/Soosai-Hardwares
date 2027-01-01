@@ -8,6 +8,7 @@ const { logger } = require('../config/logger');
 const SITE_URL = (process.env.SITE_URL || process.env.CLIENT_URL || 'https://soosai-hardwares.vercel.app')
   .replace(/\/$/, '');
 // CLIENT_URL may point at localhost in dev; the sitemap must always use the public host.
+const MIN_CATEGORY_PRODUCTS = 3;
 const PUBLIC_SITE_URL = /localhost|127\.0\.0\.1/.test(SITE_URL) ? 'https://soosai-hardwares.vercel.app' : SITE_URL;
 
 // In-memory cache for sitemap XML
@@ -75,42 +76,59 @@ function buildUrlEntry({ loc, lastmod, changefreq, priority, image }) {
 async function generateSitemapXml() {
   const urls = [];
 
-  // 3. Product pages — only active products
-  // Single efficient query: fetch all active products with minimal fields
+  // Active products, read in pages: Supabase caps a single response at 1000
+  // rows by default, so one unpaged query would silently drop products from the
+  // sitemap once the catalogue grows past that.
   try {
     const { supabase } = require('../config/db');
-    const { data: products, error } = await supabase
-      .from('products')
-      .select('id, slug, name, image, updated_at')
-      .eq('is_active', true)
-      .order('created_at', { ascending: false });
+    const PAGE = 1000;
+    const products = [];
+    for (let from = 0; ; from += PAGE) {
+      const { data, error } = await supabase
+        .from('products')
+        .select('id, slug, name, image, category_id, updated_at')
+        .eq('is_active', true)
+        .order('id', { ascending: true })
+        .range(from, from + PAGE - 1);
+      if (error) throw error;
+      products.push(...(data || []));
+      if (!data || data.length < PAGE) break;
+    }
 
-    if (error) throw error;
+    const { data: categories, error: catError } = await supabase
+      .from('categories')
+      .select('id, slug');
+    if (catError) throw catError;
 
     // Static pages take the newest product change as their lastmod: a
     // lastmod that changes on every generation gets ignored by Google.
-    const newest = (products || [])
+    const newest = products
       .map((p) => formatDate(p.updated_at))
       .filter(Boolean)
       .sort()
       .pop() || null;
-    urls.push(buildUrlEntry({ loc: `${PUBLIC_SITE_URL}/`, lastmod: newest, changefreq: 'daily', priority: 1.0 }));
-    urls.push(buildUrlEntry({ loc: `${PUBLIC_SITE_URL}/products`, lastmod: newest, changefreq: 'daily', priority: 0.8 }));
+    urls.push(buildUrlEntry({ loc: `${PUBLIC_SITE_URL}/`, lastmod: newest }));
+    urls.push(buildUrlEntry({ loc: `${PUBLIC_SITE_URL}/products`, lastmod: newest }));
 
-    if (products && products.length > 0) {
-      for (const product of products) {
-        const lastmod = formatDate(product.updated_at);
-        urls.push(buildUrlEntry({
-          loc: `${PUBLIC_SITE_URL}/products/${product.id}`,
-          lastmod,
-          changefreq: 'weekly',
-          priority: 0.6,
-          image: product.image && /^https?:\/\//.test(product.image) ? { loc: product.image, title: product.name } : null,
-        }));
-      }
+    // Category pages are indexable only when they hold enough products to be
+    // more than a thin page. Keep MIN_CATEGORY_PRODUCTS in sync with
+    // frontend/src/seo/copy.js, which defines the same threshold.
+    for (const category of categories || []) {
+      const inCategory = products.filter((p) => p.category_id === category.id);
+      if (!category.slug || inCategory.length < MIN_CATEGORY_PRODUCTS) continue;
+      const lastmod = inCategory.map((p) => formatDate(p.updated_at)).filter(Boolean).sort().pop() || null;
+      urls.push(buildUrlEntry({ loc: `${PUBLIC_SITE_URL}/category/${encodeURIComponent(category.slug)}`, lastmod }));
+    }
+
+    for (const product of products) {
+      urls.push(buildUrlEntry({
+        loc: `${PUBLIC_SITE_URL}/products/${product.id}`,
+        lastmod: formatDate(product.updated_at),
+        image: product.image && /^https?:\/\//.test(product.image) ? { loc: product.image, title: product.name } : null,
+      }));
     }
   } catch (err) {
-    logger.error(`Sitemap: Failed to fetch products: ${err.message}`);
+    logger.error(`Sitemap: Failed to fetch catalogue: ${err.message}`);
     // Without products the sitemap would shrink to 2 URLs and Google would
     // read that as pages being removed. Fail so the caller serves stale/503.
     throw err;

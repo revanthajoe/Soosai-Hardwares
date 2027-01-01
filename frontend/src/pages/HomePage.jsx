@@ -8,13 +8,26 @@ import ReviewsSection from '../components/ReviewsSection';
 import AdsSection from '../components/AdsSection';
 import WhatsAppOrderModal from '../components/WhatsAppOrderModal';
 import { useShoppingLists } from '../hooks/useShoppingLists';
-import { useSeo } from '../hooks/useSeo';
+import CategoryLinks from '../components/catalog/CategoryLinks';
+import { useSeo, SITE_URL } from '../hooks/useSeo';
+import {
+  BUSINESS,
+  HOME_DESCRIPTION,
+  HOME_H1,
+  HOME_TITLE,
+  businessJsonLd,
+  fullAddress,
+  websiteJsonLd,
+} from '../seo/copy';
+
+const HOME_JSON_LD = [businessJsonLd(SITE_URL), websiteJsonLd(SITE_URL)];
 
 function HomePage() {
   useSeo({
-    title: 'Soosai Hardwares — Hardware Shop in Tirunelveli',
-    description: 'Soosai Hardwares, Tirunelveli: building materials, tools and hardware. Browse products and order via WhatsApp.',
+    title: HOME_TITLE,
+    description: HOME_DESCRIPTION,
     path: '/',
+    jsonLd: HOME_JSON_LD,
   });
   const [featuredProducts, setFeaturedProducts] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -42,9 +55,10 @@ function HomePage() {
     <div className="container page-gap">
       <section className="hero-banner">
         <p className="kicker">Hardware made easy</p>
-        <h1>Everything your site needs, ready for WhatsApp ordering</h1>
+        <h1>{HOME_H1}</h1>
         <p>
-          Browse by category, check stock instantly, and place orders directly over WhatsApp.
+          {BUSINESS.name}, on Bypass Road in Manimoortheeswaram, {BUSINESS.locality}, stocks hardware,
+          paints and building materials. Browse by category and enquire or order directly over WhatsApp.
         </p>
         <div className="hero-actions">
           <Link to="/products" className="button-link">
@@ -57,6 +71,10 @@ function HomePage() {
       </section>
 
       <AdsSection />
+
+      <section className="panel">
+        <CategoryLinks />
+      </section>
 
       <section className="panel">
         <div className="toolbar">
@@ -88,7 +106,7 @@ function HomePage() {
         </div>
         <div className="store-panel-body">
           <p style={{ marginBottom: '1rem' }}>
-            15, Bypass Rd, opposite KR Fuels, Gomathy Nagar, Manimoortheeswaram, Tirunelveli, Tamil Nadu 627001
+            {fullAddress()}
           </p>
           <iframe
             src="https://maps.google.com/maps?q=Soosai+Hardwares,+15,+Bypass+Rd,+Tirunelveli,+Tamil+Nadu&t=&z=15&ie=UTF8&iwloc=&output=embed"

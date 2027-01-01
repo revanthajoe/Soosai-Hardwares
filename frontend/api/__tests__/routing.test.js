@@ -17,15 +17,21 @@ const toRegex = (source) =>
       '/?$'
   );
 
+// dist/ contents. index.html is deliberately absent: the build renames it to
+// app.html (vite.config.js) so "/" is not answered by a static file before the
+// rewrite to the homepage function can run. robots.txt is emitted at build.
 const staticFiles = new Set([
-  '/index.html',
+  '/app.html',
+  '/robots.txt',
   ...fs.readdirSync(path.join(frontendDir, 'public')).map((f) => `/${f}`),
   '/assets/index-abc.js',
 ]);
 
 // Static files and functions win over rewrites; then rewrites in order.
 const route = (url) => {
-  const [pathname] = url.split('?');
+  let [pathname] = url.split('?');
+  // "trailingSlash": false makes Vercel redirect /x/ to /x before routing.
+  if (config.trailingSlash === false && pathname.length > 1 && pathname.endsWith('/')) pathname = pathname.slice(0, -1);
   if (staticFiles.has(pathname)) return { kind: 'static', path: pathname };
   if (pathname.startsWith('/api/')) return { kind: 'function', path: pathname };
   for (const rule of config.rewrites) {
@@ -39,21 +45,30 @@ const route = (url) => {
 };
 
 test('static files are never rewritten', () => {
-  for (const p of ['/assets/index-abc.js', '/favicon.svg', '/cover.png', '/robots.txt', '/index.html']) {
+  for (const p of ['/assets/index-abc.js', '/favicon.svg', '/cover.png', '/robots.txt']) {
     assert.deepEqual(route(p), { kind: 'static', path: p });
   }
 });
 
-test('SPA routes go to the shell', () => {
-  for (const p of ['/', '/admin', '/admin/', '/admin/dashboard', '/admin/products/3/edit']) {
-    const r = route(p);
-    assert.equal(r.path, '/index.html', p);
-  }
+test('/index.html is not a second copy of the homepage', () => {
+  assert.equal(route('/index.html').path, '/api/notfound');
+  assert.equal(config.trailingSlash, false);
 });
 
-test('catalog routes use the shell with catalog metadata', () => {
-  for (const p of ['/products', '/products/', '/products?x=1']) {
-    assert.equal(route(p).path, '/catalog.html', p);
+test('home, products and category pages are rendered by the page function', () => {
+  assert.equal(route('/').path, '/api/page?type=home');
+  assert.equal(route('/products').path, '/api/page?type=products');
+  assert.equal(route('/products/').path, '/api/page?type=products');
+  assert.equal(route('/products?x=1').path, '/api/page?type=products');
+  assert.equal(route('/category/paints').path, '/api/page?type=category&slug=paints');
+  assert.equal(route('/category/paints/').path, '/api/page?type=category&slug=paints');
+  assert.equal(route('/category').path, '/api/notfound');
+  assert.equal(route('/category/a/b').path, '/api/notfound');
+});
+
+test('admin routes go to the SPA shell', () => {
+  for (const p of ['/admin', '/admin/', '/admin/dashboard', '/admin/products/3/edit']) {
+    assert.equal(route(p).path, '/app.html', p);
   }
 });
 
@@ -76,12 +91,12 @@ test('junk URLs reach the 404 function', () => {
 
 test('admin responses carry X-Robots-Tag noindex', () => {
   const rules = config.headers.filter((h) => h.headers.some((x) => x.key === 'X-Robots-Tag'));
-  for (const p of ['/admin', '/admin/dashboard', '/admin/products/3/edit']) {
+  for (const p of ['/app.html', '/admin', '/admin/dashboard', '/admin/products/3/edit']) {
     assert.ok(rules.some((r) => toRegex(r.source).test(p)), p);
   }
   assert.ok(!rules.some((r) => toRegex(r.source).test('/products')));
 });
 
 test('functions bundle the built shell', () => {
-  assert.equal(config.functions['api/*.js'].includeFiles, 'dist/index.html');
+  assert.equal(config.functions['api/*.js'].includeFiles, 'dist/app.html');
 });

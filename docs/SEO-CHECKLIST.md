@@ -1,83 +1,77 @@
-# SEO and Google indexing checklist
+# SEO checklist – Soosai Hardwares
 
-Site: https://soosai-hardwares.vercel.app (Vercel SPA + serverless functions in `frontend/api`), API on Render.
+## How pages are served (after this change)
 
-## How indexing is wired
+| URL | Served by | Status | Canonical | Index |
+|---|---|---|---|---|
+| `/` | `api/page.js` (type=home) | 200 | `/` | yes, with store details during catalogue outages |
+| `/products` | `api/page.js` (type=products) | 200 | `/products` | yes (noindex only if the catalogue is empty) |
+| `/category/:slug` | `api/page.js` (type=category) | 200 | `/category/:slug` | yes if the category has 3+ products, otherwise `noindex, follow` |
+| `/products/:id` | `api/product.js` | 200 | `/products/:id` | yes |
+| missing product / unknown category / unknown URL | `api/product.js`, `api/page.js`, `api/notfound.js` | **404** | none | `noindex, follow` |
+| backend asleep, nothing cached | catalogue, category and product functions | **503** + `Retry-After` | – | retried later |
+| `/admin/*` | static `app.html` | 200 | – | `X-Robots-Tag: noindex, nofollow` + `Disallow: /admin` |
+| `/products/` (trailing slash) | redirected to `/products` (`trailingSlash: false`) | 308 | – | – |
 
-| URL | Served by | Status | Indexable |
-| --- | --- | --- | --- |
-| `/`, `/products` (also with trailing slash) | static `index.html` and `catalog.html` | 200 | yes, canonical = itself |
-| `/products?category=1`, `?q=..`, `?page=2` | same shell; `useSeo` adds `noindex, follow` and canonical `/products` | 200 | no |
-| `/products/:id` (existing) | `api/product.js`: product title, description, canonical, og/twitter, Product JSON-LD, crawlable `<h1>` | 200 | yes |
-| `/products/:id` (missing, non-numeric, > 10 digits) | `api/product.js` | 404 + `noindex` | no |
-| `/products/:id` while backend asleep/down/5xx/timeout | `api/product.js` serves the app shell so the browser can retry | 503 + `Retry-After` + `no-store` | retried later |
-| `/admin`, `/admin/*` | shell + `X-Robots-Tag: noindex, nofollow` header + client `noindex` | 200 | no |
-| any other URL | `api/notfound.js` | 404 + `noindex` | no |
-| `/sitemap.xml` | proxy to Render `/api/sitemap` | 200, or 503 + Retry-After when the DB is down and no cached copy | n/a |
+Every page's raw HTML contains its H1, intro text, links to products/categories and JSON-LD. React then takes over the page.
+`/index.html` is deliberately not a page: the build renames it to `app.html` so `/` is rendered by the homepage function.
 
-Rewrite order in `frontend/vercel.json` matters: static files and functions win first, then `/sitemap.xml`, `/products/:id`, `/`, `/products`, `/admin/:path*`, and last the `/(.*)` catch-all to `api/notfound`.
+## One setting for the site URL
 
-### Design choices
+All canonicals, Open Graph tags, `robots.txt`, the sitemap and structured data read one value.
+Set the same value in all three places for a custom domain (do not change the live domain until you intend to):
 
-- Shell source: `api/_seo.js loadShell()` reads `dist/index.html`, bundled into each function via `vercel.json` `functions["api/*.js"].includeFiles`. Only if that file is missing does it fetch `SITE_URL/index.html` (2.5 s timeout). Reading from disk removes a network hop and a self-call failure mode.
-- Time budget (Vercel Hobby = 10 s): backend call 6 s max + shell fallback 2.5 s max = about 8.5 s worst case. Render cold starts (30 s+) therefore answer 503 + `Retry-After` rather than a function timeout (which Google could read as a soft error). Warm the backend (uptime ping) to keep crawls on the 200 path.
-- Admin: keep `Disallow: /admin` in `robots.txt` AND the `X-Robots-Tag`/meta noindex. Disallow stops Google from crawling (so it never sees noindex), which is fine because admin URLs are not linked publicly; the noindex header only matters if an admin URL gets externally linked and indexed URL-only, in which case remove the Disallow temporarily so Google can see the header. Recommendation: keep Disallow.
-- Category pages are not in the sitemap and `/products?...` is noindex, canonical `/products`.
-- Sitemap: single file (well under the 50,000 URL limit), absolute URLs only, `lastmod` from `updated_at` (static pages use the newest product date, never "now"), `image:image` only for absolute image URLs. Note: Supabase/PostgREST returns at most 1000 rows per query by default; paginate the sitemap query if the catalogue ever exceeds that.
+| Where | Variable |
+|---|---|
+| Vercel (build + functions) | `SITE_URL` (and optionally `VITE_SITE_URL`) |
+| Render (sitemap) | `SITE_URL` |
 
-## Deploy-time environment variables (Vercel project)
+Defaults to `https://soosai-hardwares.vercel.app` when unset. `API_BASE_URL` (Vercel) overrides the backend URL used by the functions.
 
-- `API_BASE_URL` (optional) default `https://soosai-hardwares.onrender.com/api`. Env vars on Vercel override these defaults silently, so confirm none is set to a stale value.
-- `SITE_URL` (optional) default `https://soosai-hardwares.vercel.app`. Must match the canonical host exactly.
-- Backend (Render): `SITE_URL` or `CLIENT_URL` must be the public site URL (localhost values are ignored by the sitemap).
+## Before you deploy
 
-Everything above is local until pushed to `main` (push = release). Nothing in Search Console can verify it before that.
+1. Review the diff, commit, push, and wait for the Vercel deployment to be **Ready** and Render to be **Live**.
+2. Vercel dashboard: confirm `SITE_URL` / `API_BASE_URL` are unset or correct (a stale value silently overrides the defaults).
+3. Wake Render first: open `https://soosai-hardwares.onrender.com/api/health`.
 
-## Local verification
+## Verify the deployed site (read-only)
 
-```
-cd frontend
-npm test            # node --test api/__tests__/*.test.js (routing, head/escaping, 404/503, sitemap)
-npm run build && npx eslint .
-```
-
-## Item 8 - Search Console live tests (user, after deploy)
-
-Prerequisite: changes pushed to `main` and the Vercel deployment is Ready. Wake Render first (`curl -s https://soosai-hardwares.onrender.com/api/health` or open the site) so product pages answer 200 instead of 503.
-
-Search Console > URL Inspection > paste URL > "Test live URL" > check "View tested page" (HTML, screenshot). Order and expectations:
-
-| # | URL | Expected live-test result | curl check |
-| --- | --- | --- | --- |
-| 1 | `/` | URL is available to Google; canonical `/`; indexable | `curl -sI https://soosai-hardwares.vercel.app/` -> `200` |
-| 2 | `/products` | available; canonical `/products` | `curl -sI .../products` -> `200` |
-| 3-5 | three real product URLs (copy ids from the sitemap) | available; user-declared canonical = the same URL; HTML shows product title and `<h1>`; Product structured data detected | `curl -sI .../products/<id>` -> `200` |
-| 6 | non-existent product, e.g. `/products/99999999` | "Not found (404)" / not indexable | `curl -sI .../products/99999999` -> `404` |
-| 7 | junk URL, e.g. `/abc-xyz` | "Not found (404)" | `curl -sI .../abc-xyz` -> `404` |
-| 8 | `/sitemap.xml` | Sitemaps report: Success, N URLs discovered (about 2 + number of active products) | `curl -sI .../sitemap.xml` -> `200`, `content-type: application/xml` |
-| 9 | `/admin/dashboard` (optional) | blocked by robots.txt | `curl -sI .../admin/dashboard` -> `200` with `x-robots-tag: noindex, nofollow` |
-
-Extra curl checks:
-
-```
-curl -s https://soosai-hardwares.vercel.app/products/<id> | grep -E "<title>|rel=\"canonical\"|application/ld\+json"
-curl -sI https://soosai-hardwares.vercel.app/robots.txt          # 200
-curl -s  https://soosai-hardwares.vercel.app/robots.txt          # Disallow: /admin + Sitemap line
-curl -sI https://soosai-hardwares.vercel.app/products/abc        # 404
+```bash
+S=https://soosai-hardwares.vercel.app
+for p in / /products /products/ /category/paints /category/cement /category/nope /products/119 /products/99999 /junk /admin/login; do
+  echo "== $p"; curl -s -o /tmp/b.html -D - "$S$p" | grep -i -E "^HTTP|^location|^x-robots|^content-type"
+  grep -o -E '<title>[^<]*|rel="canonical" href="[^"]*"|name="robots" content="[^"]*"|<h1[^>]*>[^<]*' /tmp/b.html
+done
+curl -s "$S/robots.txt"
+curl -s "$S/sitemap.xml" | grep -c "<loc>"       # expect 108 products + 2 pages + indexable categories
 ```
 
-A 503 on a product URL means the backend was asleep: wake it and re-test. Do not request indexing for the 404/junk URLs. For the 200 URLs you may click "Request indexing" (a few per day).
+Expected: `/` 200, `/products` 200 with canonical `/products` and `<h1>Hardware Products`, `/products/` 308 → `/products`,
+`/category/paints` 200, `/category/cement` 200 with `noindex` (fewer than 3 products), `/category/nope` 404, `/products/119` 200,
+`/products/99999` 404, `/junk` 404, `/admin/login` 200 with `X-Robots-Tag: noindex, nofollow`. 404 pages have no canonical tag.
+Also check `curl -s $S/products | grep -c 'href="/products/'` is about 108: Googlebot receives the product links without running JavaScript.
 
-## Item 9 - Resubmit sitemap and validate the Soft 404 fix (user)
+If `/` or `/products` returns the old homepage-style HTML (canonical `/`, hidden H1 "Hardware Made Easy"), the new functions are not live yet.
+If a function returns 500, open the Vercel function logs: the usual cause is the `../src/seo/copy.js` import not being bundled.
 
-1. Search Console > Sitemaps. If `sitemap.xml` is listed, open it and note the status; then re-enter `sitemap.xml` under "Add a new sitemap" and Submit (resubmitting makes Google refetch it).
-2. Confirm "Status: Success" and "Discovered URLs" matches the sitemap size. If status is "Couldn't fetch", curl `/sitemap.xml`; a 503 means the backend DB/Render was asleep, retry after waking it.
-3. Search Console > Indexing > Pages > "Soft 404" > open the listed URL, run "Test live URL". It should now be 404 (or a real product page with content). Then click "Validate fix".
-4. Optionally also open "Discovered - currently not indexed" and note the count; do not validate it (no such validation exists), it clears as Google crawls.
+## Google Search Console (you do this; it cannot be automated)
 
-Expectations:
+1. URL Inspection → `https://soosai-hardwares.vercel.app/` → **Test live URL** → View tested page → HTML: confirm the title, canonical and H1.
+2. Inspect `/products` → Test live URL. Expect "URL is available to Google", user canonical `/products`, and the rendered HTML listing products. Then **Request indexing**.
+3. Inspect one product (e.g. `/products/119`) and one category (e.g. `/category/paints`) the same way.
+4. Sitemaps → resubmit `sitemap.xml`. Status should be "Success" with the discovered URL count (about 110+).
+5. Pages → **Soft 404** → **Validate fix**. Validation takes days to weeks.
+6. Do not request indexing before the deploy is live. Monitor Pages → Soft 404 and "Discovered – currently not indexed" weekly.
 
-- Soft 404 validation: starts as "Started"; Google rechecks the listed URLs over about 1-2 weeks and ends "Passed" or "Failed" (failure lists the URLs still wrong).
-- "Discovered - currently not indexed" (115 URLs): these shrink gradually over 2-8 weeks as Google crawls the now-distinct product pages. The count may fluctuate. Low-traffic small sites are crawled slowly; this is normal.
-- Removed junk/category URLs move to "Not found (404)" / "Alternate page with proper canonical"; that is expected, not an error.
-- Check back weekly. If after 4 weeks many product URLs remain undiscovered, check for 503s in Vercel function logs (backend cold starts) and consider an uptime ping to keep Render awake.
+Indexing is not instant and is not guaranteed; the changes make the pages eligible, they do not set a ranking.
+
+## Business details
+
+- PIN code is **627003** everywhere (confirmed by the owner). Make sure Google Business Profile shows the same address and PIN.
+- Structured data publishes only what exists: name, address, telephone, URL, image. No geo, hours, ratings, price range or social profiles.
+  Add them to `src/seo/copy.js` only when the owner confirms the real values.
+
+## Known limits
+
+- The function renders at most 10 API pages (2,000 products). Beyond that, raise the cap in `api/_seo.js`.
+- Cold start: the first uncached request after Render sleeps can take 50 seconds. The first catalogue API calls time out at 6 seconds. The homepage can still show the store details and link to the catalogue. Catalogue, category and product pages return 503 when the data they need is unavailable. A last-good catalogue in a warm function and Vercel's edge cache can continue to serve catalogue pages.
